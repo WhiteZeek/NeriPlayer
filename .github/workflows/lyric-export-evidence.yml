@@ -1,0 +1,61 @@
+name: Lyric export emulator evidence
+on:
+  push:
+    branches: [evidence/1129-lyric-export]
+permissions:
+  contents: read
+jobs:
+  capture:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v5
+      - run: |
+          chmod +x gradlew
+          install -Dm644 .github/scripts/maven-central-mirror.init.gradle "${GRADLE_USER_HOME:-$HOME/.gradle}/init.d/maven-central-mirror.init.gradle"
+      - uses: ./.github/actions/android-ndk
+      - name: Enable emulator acceleration
+        run: |
+          sudo sh -c 'echo "KERNEL==\"kvm\", GROUP=\"kvm\", MODE=\"0666\", OPTIONS+=\"static_node=kvm\"" > /etc/udev/rules.d/99-kvm4all.rules'
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Build app and test APK
+        run: python3 -B .github/scripts/retry_on_network_failure.py -- ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest --no-daemon -Pkotlin.compiler.execution.strategy=in-process
+      - name: Capture real Android UI
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          emulator-boot-timeout: 900
+          emulator-options: -no-window -gpu swangle -no-snapshot -noaudio -no-boot-anim
+          script: |
+            mkdir -p evidence
+            adb shell settings put global hide_error_dialogs 1
+            adb shell settings put global heads_up_notifications_enabled 0
+            adb shell settings put secure immersive_mode_confirmations confirmed
+            adb shell settings put system accelerometer_rotation 0
+            adb shell settings put system user_rotation 1
+            adb shell am start -W -a android.settings.SETTINGS
+            ./gradlew :app:connectedDebugAndroidTest --no-daemon -Pandroid.testInstrumentationRunnerArguments.class=moe.ouom.neriplayer.ui.NowPlayingLandscapeFlowTest#selectedSettingsSearch_opensRealLandscapePlayerWithoutSelectionOverlay -Pandroid.testInstrumentationRunnerArguments.capturePrefix=lrc-export-1129 || test_status=$?
+            adb pull /sdcard/Android/data/moe.ouom.neriplayer.debug/files/lrc-export-1129-export-panel.png evidence/ || true
+            adb pull /sdcard/Android/data/moe.ouom.neriplayer.debug/files/lrc-export-1129-save-picker.png evidence/ || true
+            test "${test_status:-0}" = 0
+            test -s evidence/lrc-export-1129-export-panel.png
+            test -s evidence/lrc-export-1129-save-picker.png
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: lrc-export-emulator-evidence
+          path: evidence/
+          if-no-files-found: warn

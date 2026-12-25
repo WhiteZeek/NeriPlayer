@@ -234,7 +234,7 @@ class NowPlayingLandscapeFlowTest {
             composeRule.waitUntil(PLAYER_TIMEOUT_MS) {
                 val currentSong = PlayerManager.currentSongFlow.value
                 currentSong != null && currentSong.id == song.id && currentSong.mediaUri == song.mediaUri &&
-                    currentSong.matchedLyric?.contains(LYRIC_LINE) == true && PlayerManager.isPlayingFlow.value
+                    currentSong.matchedLyric?.contains("room") == true && PlayerManager.isPlayingFlow.value
             }
             scenario.onActivity {
                 PlayerManager.pause()
@@ -337,6 +337,28 @@ class NowPlayingLandscapeFlowTest {
             }
             assertPlaybackInformationVisible(!phone, "nowPlayingLandscapeCoverPage")
             capture(context, "player")
+            if (InstrumentationRegistry.getArguments().getString("capturePrefix") == "lrc-export-1129") {
+                val lines = composeRule.onAllNodesWithText(LYRIC_LINE, useUnmergedTree = true)
+                val visible = lines.fetchSemanticsNodes().indices.first { lines[it].isDisplayed() }
+                lines[visible].performTouchInput { longClick() }
+                val label = LanguageManager.localizedContext(context, LanguageManager.getCurrentLanguage(context))
+                    .getString(CoreCommonR.string.lyric_export_lrc)
+                composeRule.waitUntil(PLAYER_TIMEOUT_MS) {
+                    composeRule.mainClock.advanceTimeBy(64L)
+                    composeRule.onAllNodesWithContentDescription(label).fetchSemanticsNodes().isNotEmpty()
+                }
+                composeRule.mainClock.advanceTimeBy(1000L)
+                composeRule.onNodeWithContentDescription(label).assertIsDisplayed()
+                capture(context, "export-panel")
+                composeRule.onNodeWithContentDescription(label).performClick()
+                composeRule.waitUntil(15_000L) {
+                    automation.rootInActiveWindow?.packageName?.toString()?.contains("documentsui") == true
+                }
+                instrumentation.uiAutomation.waitForIdle(500, 5_000)
+                capture(context, "save-picker")
+                Espresso.pressBack()
+                return
+            }
             if (phone) {
                 verifyPhoneLandscapeOpensLyricsWithKeyboard(scenario, context)
             } else {
@@ -1394,7 +1416,9 @@ class NowPlayingLandscapeFlowTest {
         }
         val lyric = (0..11).joinToString("\n") { index ->
             "[00:${(index * 4).toString().padStart(2, '0')}.00]" +
-                if (index == 3) LYRIC_LINE else "Local landscape lyric ${index + 1}"
+                if (index == 3) LYRIC_LINE.split(" ").mapIndexed { word, text ->
+                    "<00:${(12 + word / 2).toString().padStart(2, '0')}.${if (word % 2 == 0) "00" else "50"}>$text"
+                }.joinToString(" ") + "<00:16.00>" else "Local landscape lyric ${index + 1}"
         }
         File(directory, "${audio.nameWithoutExtension}.lrc").writeText(lyric, Charsets.UTF_8)
         val translation = lyric.replace("Local landscape lyric", "本地译文").replace(LYRIC_LINE, "为音乐留多一点空间")
