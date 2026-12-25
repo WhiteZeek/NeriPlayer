@@ -47,10 +47,18 @@ jobs:
             adb shell settings put system accelerometer_rotation 0
             adb shell settings put system user_rotation 1
             adb shell am start -W -a android.settings.SETTINGS
-            ./gradlew :app:connectedDebugAndroidTest --no-daemon -Pandroid.testInstrumentationRunnerArguments.class=moe.ouom.neriplayer.ui.NowPlayingLandscapeFlowTest#selectedSettingsSearch_opensRealLandscapePlayerWithoutSelectionOverlay -Pandroid.testInstrumentationRunnerArguments.capturePrefix=lrc-export-1129 || test_status=$?
+            adb install -r "$(find app/build/outputs/apk/debug -name '*.apk' -print -quit)"
+            adb install -r -t "$(find app/build/outputs/apk/androidTest/debug -name '*.apk' -print -quit)"
+            adb shell am instrument -w -e class 'moe.ouom.neriplayer.ui.NowPlayingLandscapeFlowTest#selectedSettingsSearch_opensRealLandscapePlayerWithoutSelectionOverlay' -e capturePrefix lrc-export-1129 moe.ouom.neriplayer.debug.test/moe.ouom.neriplayer.testing.NeriPlayerInstrumentationTestRunner > evidence/instrumentation.txt 2>&1
             adb pull /sdcard/Android/data/moe.ouom.neriplayer.debug/files/lrc-export-1129-export-panel.png evidence/ || true
             adb pull /sdcard/Android/data/moe.ouom.neriplayer.debug/files/lrc-export-1129-save-picker.png evidence/ || true
-            test "${test_status:-0}" = 0
+            adb pull /sdcard/Android/data/moe.ouom.neriplayer.debug/files/lrc-export-1129-saved.png evidence/ || true
+            adb shell 'find /sdcard/Download /sdcard/Documents -name landscape.lrc 2>/dev/null' > evidence/export-paths.txt || true
+            if [ -s evidence/export-paths.txt ]; then adb pull "$(head -1 evidence/export-paths.txt | tr -d '\r')" evidence/exported.lrc; fi
+            cat evidence/instrumentation.txt
+            grep -q 'OK (1 test)' evidence/instrumentation.txt
+            test -s evidence/exported.lrc
+            grep -q '<00:' evidence/exported.lrc
             test -s evidence/lrc-export-1129-export-panel.png
             test -s evidence/lrc-export-1129-save-picker.png
       - uses: actions/upload-artifact@v6

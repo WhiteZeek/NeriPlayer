@@ -356,7 +356,16 @@ class NowPlayingLandscapeFlowTest {
                 }
                 instrumentation.uiAutomation.waitForIdle(500, 5_000)
                 capture(context, "save-picker")
-                Espresso.pressBack()
+                val saveButton = checkNotNull(automation.rootInActiveWindow)
+                    .findAccessibilityNodeInfosByText("Save")
+                    .firstOrNull { it.text?.toString()?.equals("Save", ignoreCase = true) == true && it.isClickable }
+                checkNotNull(saveButton) { "DocumentsUI Save button unavailable" }
+                check(saveButton.performAction(AccessibilityNodeInfo.ACTION_CLICK))
+                composeRule.waitUntil(PLAYER_TIMEOUT_MS) {
+                    composeRule.mainClock.advanceTimeBy(64L)
+                    composeRule.onAllNodesWithContentDescription(label).fetchSemanticsNodes().isEmpty()
+                }
+                capture(context, "saved")
                 return
             }
             if (phone) {
