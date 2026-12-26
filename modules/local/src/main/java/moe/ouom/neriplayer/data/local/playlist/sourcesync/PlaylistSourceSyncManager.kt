@@ -275,11 +275,13 @@ class PlaylistSourceSyncManager internal constructor(
             runCatching {
                 val config = syncRepo.getConfig(playlistId) ?: return@launch
                 if (!config.autoSyncEnabled || config.enabledSources.isEmpty()) return@launch
-                syncPlaylist(
+                syncPlaylistInternal(
                     playlistId = playlistId,
                     forceRefresh = false,
                     respectCooldown = true,
-                    cooldownMs = ENTER_PLAYLIST_COOLDOWN_MS
+                    cooldownMs = ENTER_PLAYLIST_COOLDOWN_MS,
+                    roundCache = null,
+                    requireAutoSyncEnabled = true
                 )
             }.onFailure { error ->
                 if (error is CancellationException) throw error
@@ -308,7 +310,8 @@ class PlaylistSourceSyncManager internal constructor(
                 forceRefresh = forceRefresh,
                 respectCooldown = !forceRefresh,
                 cooldownMs = cooldownMs,
-                roundCache = roundCache
+                roundCache = roundCache,
+                requireAutoSyncEnabled = true
             )
         }
     }
@@ -334,7 +337,8 @@ class PlaylistSourceSyncManager internal constructor(
         respectCooldown: Boolean,
         cooldownMs: Long,
         roundCache: ConcurrentHashMap<String, PlaylistSourceFetchResult>?,
-        waitIfBusy: Boolean = false
+        waitIfBusy: Boolean = false,
+        requireAutoSyncEnabled: Boolean = false
     ): PlaylistSourceSyncResult {
         if (isOffline()) {
             return PlaylistSourceSyncResult(
@@ -372,7 +376,7 @@ class PlaylistSourceSyncManager internal constructor(
                 syncRepo.getConfig(playlistId) to syncRepo.getManagedKeysBySource(playlistId)
             }
             val enabledSources = config?.enabledSources.orEmpty()
-            if (config == null || enabledSources.isEmpty()) {
+            if (config == null || enabledSources.isEmpty() || (requireAutoSyncEnabled && !config.autoSyncEnabled)) {
                 return PlaylistSourceSyncResult(playlistId = playlistId, unchanged = true, completedAt = now)
             }
 
@@ -383,7 +387,8 @@ class PlaylistSourceSyncManager internal constructor(
                 enabledSources = enabledSources,
                 initialManaged = previousManaged,
                 forceRefresh = forceRefresh,
-                roundCache = roundCache
+                roundCache = roundCache,
+                requireAutoSyncEnabled = requireAutoSyncEnabled
             )
             publishCompleted(playlistId, result)
             return result
@@ -400,7 +405,8 @@ class PlaylistSourceSyncManager internal constructor(
         enabledSources: List<PlaylistSyncSource>,
         initialManaged: Map<String, Set<String>>,
         forceRefresh: Boolean,
-        roundCache: ConcurrentHashMap<String, PlaylistSourceFetchResult>?
+        roundCache: ConcurrentHashMap<String, PlaylistSourceFetchResult>?,
+        requireAutoSyncEnabled: Boolean = false
     ): PlaylistSourceSyncResult {
         val snapshots = LinkedHashMap<String, PlaylistSourceFetchResult>(enabledSources.size)
         for (source in enabledSources) {
@@ -434,6 +440,13 @@ class PlaylistSourceSyncManager internal constructor(
                             unchanged = true,
                             completedAt = clock()
                         )
+                    if (requireAutoSyncEnabled && !latestConfig.autoSyncEnabled) {
+                        return@withLock PlaylistSourceSyncResult(
+                            playlistId = playlist.id,
+                            unchanged = true,
+                            completedAt = clock()
+                        )
+                    }
                     val activeSources = latestConfig.enabledSources.filter { it.sourceKey in snapshots }
                     if (activeSources.isEmpty()) {
                         return@withLock PlaylistSourceSyncResult(

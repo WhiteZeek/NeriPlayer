@@ -109,8 +109,8 @@ class BiliFavoriteFolderSourceFetcherTest {
             firstPage = firstPage,
             allItems = BiliPagedItems(items, missingPages = 0),
             collections = mapOf(
-                (77L to 500L) to BiliPagedItems(
-                    listOf(
+                (77L to 500L) to BiliCollectionSnapshot(
+                    items = listOf(
                         CollectionArchiveItem(
                             aid = 3L,
                             bvid = "BV1col0000003",
@@ -121,6 +121,7 @@ class BiliFavoriteFolderSourceFetcherTest {
                             play = null
                         )
                     ),
+                    expectedTotal = 1,
                     missingPages = 0
                 )
             )
@@ -187,8 +188,8 @@ class BiliFavoriteFolderSourceFetcherTest {
             firstPage = firstPage,
             allItems = BiliPagedItems(listOf(page1Item, collectionItem), missingPages = 0),
             collections = mapOf(
-                (77L to 500L) to BiliPagedItems(
-                    listOf(
+                (77L to 500L) to BiliCollectionSnapshot(
+                    items = listOf(
                         CollectionArchiveItem(
                             aid = 9L,
                             bvid = "BV1newcol0009",
@@ -199,6 +200,7 @@ class BiliFavoriteFolderSourceFetcherTest {
                             play = null
                         )
                     ),
+                    expectedTotal = 1,
                     missingPages = 0
                 )
             ),
@@ -232,8 +234,8 @@ class BiliFavoriteFolderSourceFetcherTest {
             firstPage = firstPage,
             allItems = BiliPagedItems(listOf(page1Item, collectionItem), missingPages = 0),
             collections = mapOf(
-                (77L to 500L) to BiliPagedItems(
-                    listOf(
+                (77L to 500L) to BiliCollectionSnapshot(
+                    items = listOf(
                         CollectionArchiveItem(
                             aid = 9L,
                             bvid = "BV1newcol0009",
@@ -244,6 +246,7 @@ class BiliFavoriteFolderSourceFetcherTest {
                             play = null
                         )
                     ),
+                    expectedTotal = 1,
                     missingPages = 0
                 )
             ),
@@ -288,6 +291,77 @@ class BiliFavoriteFolderSourceFetcherTest {
         assertNull(gateway.savedCache)
     }
 
+    @Test
+    fun `returns INCOMPLETE when collection expansion has fewer archives than advertised total`() = runTest {
+        val collectionItem = FavResourceItem(
+            type = 21,
+            id = 500L,
+            bvid = null,
+            title = "Collection",
+            coverUrl = "http://example.com/c.jpg",
+            intro = "",
+            durationSec = 0,
+            upperMid = 77L,
+            upperName = "ColUp",
+            play = null,
+            danmaku = null,
+            favTime = 1L
+        )
+        val firstPage = samplePage(items = listOf(collectionItem))
+        val gateway = FakeBiliGateway(
+            firstPage = firstPage,
+            allItems = BiliPagedItems(listOf(collectionItem), missingPages = 0),
+            collections = mapOf(
+                (77L to 500L) to BiliCollectionSnapshot(
+                    items = emptyList(),
+                    expectedTotal = 10,
+                    missingPages = 0
+                )
+            )
+        )
+        val result = BiliFavoriteFolderSourceFetcher(gateway).fetchFolder(mediaId = 100L, forceRefresh = true)
+
+        assertTrue(result is PlaylistSourceFetchResult.Failed)
+        assertEquals(PlaylistSyncSourceStatus.INCOMPLETE, (result as PlaylistSourceFetchResult.Failed).status)
+        assertNull(gateway.savedCache)
+    }
+
+    @Test
+    fun `does not trust external shared cache to authorize removals when previousSignature already exists`() = runTest {
+        val firstItem = sampleVideoItem(id = 1L, bvid = "BV1valid00001", title = "Song 1")
+        val secondItem = sampleVideoItem(id = 2L, bvid = "BV1valid00002", title = "Song 2")
+        val firstPage = samplePage(items = listOf(firstItem, secondItem))
+        val newSig = computeBiliFavSignature(firstPage)
+        // 外部共享缓存虽然签名匹配且未过期，但只缓存了 1 首歌（不完整）
+        val partialSharedCache = BiliFavoriteFolderContentCache(
+            mediaId = 100L,
+            latestPageSignature = newSig,
+            totalCount = 2,
+            videos = listOf(
+                CachedBiliFavoriteVideo(1L, "BV1valid00001", "Song 1", "UP", 9L, "https://example.com/1.jpg", 180)
+            ),
+            savedAtMs = 10_000_000L
+        )
+        val gateway = FakeBiliGateway(
+            firstPage = firstPage,
+            allItems = BiliPagedItems(listOf(firstItem, secondItem), missingPages = 0),
+            cached = partialSharedCache
+        )
+        val fetcher = BiliFavoriteFolderSourceFetcher(gateway = gateway, clock = { 10_001_000L })
+
+        // 已有 previousSignature（非首次绑定）且签名已变更时，不得复用共享缓存，必须执行完整拉取
+        val result = fetcher.fetchFolder(
+            mediaId = 100L,
+            previousSignature = "old-signature",
+            forceRefresh = false
+        )
+        assertTrue(result is PlaylistSourceFetchResult.Updated)
+        val updated = result as PlaylistSourceFetchResult.Updated
+        assertFalse(updated.reusedCache)
+        assertEquals(1, gateway.allPagesCalls)
+        assertEquals(listOf(1L, 2L), updated.songs.map { it.id })
+    }
+
     private fun samplePage(items: List<FavResourceItem>): FavResourcePage = FavResourcePage(
         info = FavFolder(
             mediaId = 100L,
@@ -329,7 +403,7 @@ class BiliFavoriteFolderSourceFetcherTest {
         private val cookies: Map<String, String> = mapOf("SESSDATA" to "token", "DedeUserID" to "9"),
         private val firstPage: FavResourcePage? = null,
         private val allItems: BiliPagedItems<FavResourceItem> = BiliPagedItems(emptyList(), 0),
-        private val collections: Map<Pair<Long, Long>, BiliPagedItems<CollectionArchiveItem>> = emptyMap(),
+        private val collections: Map<Pair<Long, Long>, BiliCollectionSnapshot> = emptyMap(),
         private val cached: BiliFavoriteFolderContentCache? = null
     ) : BiliFavoriteSourceGateway {
         var allPagesCalls = 0
@@ -344,8 +418,8 @@ class BiliFavoriteFolderSourceFetcherTest {
             allPagesCalls += 1
             return allItems
         }
-        override suspend fun getAllCollectionArchives(upperMid: Long, seasonId: Long): BiliPagedItems<CollectionArchiveItem> =
-            collections[upperMid to seasonId] ?: BiliPagedItems(emptyList(), 0)
+        override suspend fun getAllCollectionArchives(upperMid: Long, seasonId: Long): BiliCollectionSnapshot =
+            collections[upperMid to seasonId] ?: BiliCollectionSnapshot(emptyList(), expectedTotal = 0, missingPages = 0)
         override fun readCache(mediaId: Long): BiliFavoriteFolderContentCache? = cached
         override fun saveCache(cache: BiliFavoriteFolderContentCache) {
             savedCache = cache

@@ -12,6 +12,8 @@ import moe.ouom.neriplayer.data.model.SongItem
 import moe.ouom.neriplayer.data.model.bilibili.cache.favorite.BiliFavoriteFolderContentCache
 import moe.ouom.neriplayer.data.model.bilibili.cache.favorite.CachedBiliFavoriteVideo
 import moe.ouom.neriplayer.data.model.bilibili.collection.CollectionArchiveItem
+import moe.ouom.neriplayer.data.model.bilibili.collection.CollectionArchivePage
+import moe.ouom.neriplayer.data.model.bilibili.collection.CollectionMeta
 import moe.ouom.neriplayer.data.model.bilibili.collection.FavFolder
 import moe.ouom.neriplayer.data.model.bilibili.collection.FavResourceItem
 import moe.ouom.neriplayer.data.model.bilibili.collection.FavResourcePage
@@ -48,6 +50,12 @@ fun BiliVideoItem.toCanonicalBiliSongItem(): SongItem = SongItem(
     audioId = id.toString()
 )
 
+internal data class BiliCollectionSnapshot(
+    val items: List<CollectionArchiveItem>,
+    val expectedTotal: Int = items.size,
+    val missingPages: Int = 0
+)
+
 internal interface BiliFavoriteSourceGateway {
     fun currentCookies(): Map<String, String>
     suspend fun fetchLoginMid(): Long?
@@ -55,7 +63,7 @@ internal interface BiliFavoriteSourceGateway {
     suspend fun getUserCollectedFavFolders(mid: Long): List<FavFolder>
     suspend fun getFavFolderFirstPage(mediaId: Long): FavResourcePage
     suspend fun getAllFavFolderItems(mediaId: Long, firstPage: FavResourcePage): BiliPagedItems<FavResourceItem>
-    suspend fun getAllCollectionArchives(upperMid: Long, seasonId: Long): BiliPagedItems<CollectionArchiveItem>
+    suspend fun getAllCollectionArchives(upperMid: Long, seasonId: Long): BiliCollectionSnapshot
     fun readCache(mediaId: Long): BiliFavoriteFolderContentCache?
     fun saveCache(cache: BiliFavoriteFolderContentCache)
 }
@@ -86,8 +94,16 @@ private class ClientBiliFavoriteSourceGateway(
     override suspend fun getAllCollectionArchives(
         upperMid: Long,
         seasonId: Long
-    ): BiliPagedItems<CollectionArchiveItem> =
-        client.getAllCollectionArchivesResult(mid = upperMid, seasonId = seasonId)
+    ): BiliCollectionSnapshot {
+        val firstPage: CollectionArchivePage = client.getCollectionArchives(mid = upperMid, seasonId = seasonId, page = 1)
+        val meta: CollectionMeta = firstPage.meta
+        val paged = client.getAllCollectionArchivesResult(mid = upperMid, seasonId = seasonId, firstPage = firstPage)
+        return BiliCollectionSnapshot(
+            items = paged.items,
+            expectedTotal = meta.total,
+            missingPages = paged.missingPages
+        )
+    }
 
     override fun readCache(mediaId: Long): BiliFavoriteFolderContentCache? = cacheRepo?.read(mediaId)
 
@@ -134,44 +150,17 @@ class BiliFavoriteFolderSourceFetcher internal constructor(
             val requiresPeriodicRevalidation =
                 firstPageHasCollection || hasMoreThanFirstPage || previouslyRequiredRevalidation
 
-            val cached = gateway.readCache(mediaId)
-            val cacheFresh = cached != null &&
-                cached.latestPageSignature == firstPageSignature &&
-                (!requiresPeriodicRevalidation || isFreshWithinWindow(cached.savedAtMs, nowMs))
-            if (!forceRefresh && cacheFresh) {
-                val cachedSongs = cached.videos.map { it.toVideoItem().toCanonicalBiliSongItem() }
-                // 缓存复用保留缓存本身的完整抓取时间戳，绝不顺延重验期限
-                val reusedSignature = if (requiresPeriodicRevalidation) {
-                    buildBiliRevalidatedSignature(
-                        firstPageSignature = firstPageSignature,
-                        videoKeys = cached.videos.map { it.id to it.bvid },
-                        fullFetchedAtMs = cached.savedAtMs
-                    )
-                } else {
-                    firstPageSignature
-                }
-                return@withContext PlaylistSourceFetchResult.Updated(
-                    songs = cachedSongs,
-                    snapshotSignature = reusedSignature,
+            if (!forceRefresh) {
+                tryFastPathFolderResult(
+                    mediaId = mediaId,
+                    firstPage = firstPage,
+                    firstPageSignature = firstPageSignature,
+                    previousSignature = previousSignature,
+                    requiresPeriodicRevalidation = requiresPeriodicRevalidation,
                     displayName = displayName,
                     coverUrl = coverUrl,
-                    reusedCache = true
-                )
-            }
-
-            // 缓存已存在但已过期时不得回退到 Unchanged；无缓存时仅依据上次完整抓取时间判断是否在重验窗口内
-            val canSkipAsUnchanged = !forceRefresh &&
-                (cached == null || !requiresPeriodicRevalidation) &&
-                previousSignature != null &&
-                matchesFirstPageSignature(previousSignature, firstPageSignature) &&
-                (!requiresPeriodicRevalidation || isFreshWithinWindow(extractFullFetchTimeMs(previousSignature), nowMs))
-            if (canSkipAsUnchanged) {
-                return@withContext PlaylistSourceFetchResult.Unchanged(
-                    snapshotSignature = previousSignature,
-                    trackCount = firstPage.info.count,
-                    displayName = displayName,
-                    coverUrl = coverUrl
-                )
+                    nowMs = nowMs
+                )?.let { return@withContext it }
             }
 
             val allItems = gateway.getAllFavFolderItems(mediaId, firstPage)
@@ -234,6 +223,66 @@ class BiliFavoriteFolderSourceFetcher internal constructor(
         }
     }
 
+    private fun tryFastPathFolderResult(
+        mediaId: Long,
+        firstPage: FavResourcePage,
+        firstPageSignature: String,
+        previousSignature: String?,
+        requiresPeriodicRevalidation: Boolean,
+        displayName: String?,
+        coverUrl: String?,
+        nowMs: Long
+    ): PlaylistSourceFetchResult? {
+        val cached = gateway.readCache(mediaId)
+        val cacheExpired = cached != null &&
+            cached.latestPageSignature == firstPageSignature &&
+            requiresPeriodicRevalidation &&
+            !isFreshWithinWindow(cached.savedAtMs, nowMs)
+
+        // 已有成功同步签名且仍在重验窗口内时直接返回 Unchanged，绝不拿外部共享缓存去授权删歌
+        val canSkipAsUnchanged = !cacheExpired &&
+            previousSignature != null &&
+            matchesFirstPageSignature(previousSignature, firstPageSignature) &&
+            (!requiresPeriodicRevalidation || isFreshWithinWindow(extractFullFetchTimeMs(previousSignature), nowMs))
+        if (canSkipAsUnchanged) {
+            return PlaylistSourceFetchResult.Unchanged(
+                snapshotSignature = previousSignature,
+                trackCount = firstPage.info.count,
+                displayName = displayName,
+                coverUrl = coverUrl
+            )
+        }
+
+        // 仅在首次绑定（previousSignature == null，不存在待删托管曲目）时复用匹配的共享缓存，
+        // 避免外部写入的不完整缓存授权删除已有同步曲目
+        val canReuseSharedCacheForInitialSync = previousSignature == null &&
+            cached != null &&
+            cached.latestPageSignature == firstPageSignature &&
+            cached.totalCount == firstPage.info.count &&
+            (firstPage.info.count == 0 || cached.videos.isNotEmpty()) &&
+            (!requiresPeriodicRevalidation || isFreshWithinWindow(cached.savedAtMs, nowMs))
+        if (!canReuseSharedCacheForInitialSync) return null
+
+        val cachedSongs = cached.videos.map { it.toVideoItem().toCanonicalBiliSongItem() }
+        // 缓存复用保留缓存本身的完整抓取时间戳，绝不顺延重验期限
+        val reusedSignature = if (requiresPeriodicRevalidation) {
+            buildBiliRevalidatedSignature(
+                firstPageSignature = firstPageSignature,
+                videoKeys = cached.videos.map { it.id to it.bvid },
+                fullFetchedAtMs = cached.savedAtMs
+            )
+        } else {
+            firstPageSignature
+        }
+        return PlaylistSourceFetchResult.Updated(
+            songs = cachedSongs,
+            snapshotSignature = reusedSignature,
+            displayName = displayName,
+            coverUrl = coverUrl,
+            reusedCache = true
+        )
+    }
+
     suspend fun loadUserFavoriteFolderCandidates(): List<PlaylistSyncSourceCandidate> =
         withContext(Dispatchers.IO) {
             val cookies = gateway.currentCookies()
@@ -275,8 +324,15 @@ class BiliFavoriteFolderSourceFetcher internal constructor(
                     }.onFailure { error ->
                         if (error is CancellationException) throw error
                         NPLogger.w(TAG, "Failed to expand Bili collection: seasonId=${item.id}", error)
-                    }.getOrDefault(BiliPagedItems(emptyList(), missingPages = 1))
-                    missingPages += collection.missingPages
+                    }.getOrDefault(BiliCollectionSnapshot(emptyList(), expectedTotal = 1, missingPages = 1))
+                    val undersized = collection.expectedTotal > 0 && collection.items.size < collection.expectedTotal
+                    if (collection.missingPages > 0 || undersized) {
+                        NPLogger.w(
+                            TAG,
+                            "Bili collection expansion incomplete: seasonId=${item.id}, items=${collection.items.size}, expected=${collection.expectedTotal}, missingPages=${collection.missingPages}"
+                        )
+                        missingPages += collection.missingPages.coerceAtLeast(1)
+                    }
                     val uploader = item.upperName.ifBlank { item.title }
                     collection.items.mapNotNullTo(videos) { archive ->
                         archive.toSyncableVideoOrNull(uploader, item.upperMid)

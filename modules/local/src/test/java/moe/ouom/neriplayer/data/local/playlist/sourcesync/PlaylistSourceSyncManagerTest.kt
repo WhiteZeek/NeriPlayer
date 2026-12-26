@@ -295,6 +295,68 @@ class PlaylistSourceSyncManagerTest {
         assertEquals(PlaylistSyncSourceStatus.AUTH_REQUIRED, biliSource.lastStatus)
     }
 
+    @Test
+    fun `syncAllAutoEnabled rechecks autoSyncEnabled before processing queued playlists while manual sync still works`() = runTest {
+        val targetStore = FakeTargetStore(
+            LocalPlaylist(id = 10L, name = "First", songs = mutableListOf()),
+            LocalPlaylist(id = 20L, name = "Second", songs = mutableListOf())
+        )
+        val firstFetchStarted = CompletableDeferred<Unit>()
+        val releaseFirstFetch = CompletableDeferred<Unit>()
+        val gateway = FakeRemoteGateway(
+            responses = mutableMapOf(
+                "netease:playlist:50" to PlaylistSourceFetchResult.Updated(listOf(netease1), "n1"),
+                "bili:fav:60" to PlaylistSourceFetchResult.Updated(listOf(bili1), "b1")
+            ),
+            onBeforeFetch = { source ->
+                if (source.sourceKey == "netease:playlist:50") {
+                    firstFetchStarted.complete(Unit)
+                    releaseFirstFetch.await()
+                }
+            }
+        )
+        val manager = PlaylistSourceSyncManager(
+            scope = TestScope(),
+            syncRepo = syncRepo,
+            targetStore = targetStore,
+            remoteGateway = gateway,
+            scheduler = FakeScheduler()
+        )
+        manager.saveConfigAndSync(
+            playlistId = 10L,
+            autoSyncEnabled = true,
+            candidates = listOf(
+                PlaylistSyncSourceCandidate(PlaylistSyncSourceType.NETEASE_PLAYLIST, 50L, displayName = "NetEase")
+            ),
+            triggerImmediateSync = false
+        )
+        manager.saveConfigAndSync(
+            playlistId = 20L,
+            autoSyncEnabled = true,
+            candidates = listOf(
+                PlaylistSyncSourceCandidate(PlaylistSyncSourceType.BILIBILI_FAVORITE_FOLDER, 60L, displayName = "Bili")
+            ),
+            triggerImmediateSync = false
+        )
+
+        val autoJob = async { manager.syncAllAutoEnabled(reason = "periodic", forceRefresh = false, cooldownMs = 0L) }
+        firstFetchStarted.await()
+
+        // 在第一个歌单同步期间关闭第二个歌单的自动同步开关
+        manager.setAutoSyncEnabled(20L, enabled = false)
+        releaseFirstFetch.complete(Unit)
+        autoJob.await()
+
+        // 第二个歌单在排队轮到自己时必须重新检查 autoSyncEnabled，不再发起抓取也不改歌单
+        assertEquals(0, gateway.fetchCount["bili:fav:60"] ?: 0)
+        assertTrue(targetStore.findPlaylist(20L)!!.songs.isEmpty())
+
+        // 显式手动立即同步仍应正常执行
+        val manual = manager.syncPlaylist(20L, forceRefresh = true)
+        assertEquals(1, manual.addedCount)
+        assertEquals(listOf(bili1.stableKey()), targetStore.findPlaylist(20L)!!.songs.map { it.stableKey() })
+    }
+
     private fun song(id: Long, album: String, channel: String): SongItem = SongItem(
         id = id,
         name = "Song $id",

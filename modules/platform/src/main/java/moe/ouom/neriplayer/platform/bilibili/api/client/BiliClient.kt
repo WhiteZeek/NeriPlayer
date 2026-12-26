@@ -876,6 +876,15 @@ class BiliClient(
         seasonId: Long
     ): BiliPagedItems<CollectionArchiveItem> = withContext(Dispatchers.IO) {
         val firstPage = getCollectionArchives(mid = mid, seasonId = seasonId, page = 1)
+        getAllCollectionArchivesResult(mid = mid, seasonId = seasonId, firstPage = firstPage)
+    }
+
+    /** 复用已拉取的合集首页获取全部视频, 并报告是否有分页没拿到 */
+    suspend fun getAllCollectionArchivesResult(
+        mid: Long,
+        seasonId: Long,
+        firstPage: CollectionArchivePage
+    ): BiliPagedItems<CollectionArchiveItem> = withContext(Dispatchers.IO) {
         val totalCount = firstPage.meta.total
         if (!firstPage.hasMore || totalCount <= firstPage.items.size) {
             return@withContext BiliPagedItems(firstPage.items)
