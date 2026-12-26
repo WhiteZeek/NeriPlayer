@@ -160,6 +160,7 @@ internal fun NeriAppScene(
                     backgroundImageUri = prefs.backgroundImageUri,
                     visuals = visuals,
                     enableMiniPlayerBlur = prefs.effectiveAdvancedBlurEnabled,
+                    autoHideMiniPlayerOnScroll = prefs.miniPlayerAutoHideOnScroll,
                     baseBlurRequested = sceneTheme.glass.controller.isBaseBlurRequested,
                     snackbarHostState = snackbarHostState,
                     onMainTabSelected = onMainTabClicked,
@@ -266,6 +267,7 @@ internal fun AppMainNavigationLayer(
     backgroundImageUri: String?,
     visuals: AppPlaybackVisuals,
     enableMiniPlayerBlur: Boolean,
+    autoHideMiniPlayerOnScroll: Boolean,
     baseBlurRequested: Boolean,
     snackbarHostState: SnackbarHostState,
     onMainTabSelected: (String) -> Unit,
@@ -304,7 +306,12 @@ internal fun AppMainNavigationLayer(
             alwaysUseNewTabStyle = true,
             backgroundImageUri = backgroundImageUri
         ),
-        miniPlayer = { visuals.visual.miniPlayerPresentation(enableMiniPlayerBlur) },
+        miniPlayer = {
+            visuals.visual.miniPlayerPresentation(
+                enableBlur = enableMiniPlayerBlur,
+                autoHideOnScroll = autoHideMiniPlayerOnScroll
+            )
+        },
         baseBlurRequested = baseBlurRequested,
         snackbarHostState = snackbarHostState,
         onMainTabSelected = onMainTabSelected,
@@ -422,13 +429,17 @@ private fun AppMainTabLayer(
     )
 }
 
-private fun AppPlaybackVisual.miniPlayerPresentation(enableBlur: Boolean) = AppMiniPlayerPresentation(
+private fun AppPlaybackVisual.miniPlayerPresentation(
+    enableBlur: Boolean,
+    autoHideOnScroll: Boolean
+) = AppMiniPlayerPresentation(
     song = song,
     coverUrl = displayCoverUrl,
     visualCoverUrl = coverUrl,
     songVisualKey = songVisualKey,
     visualCoverSongKey = coverState.ownerSongKey,
-    enableBlur = enableBlur
+    enableBlur = enableBlur,
+    autoHideOnScroll = autoHideOnScroll
 )
 
 /** 有歌可放时才提前搭播放页；内存紧张的设备不搭 */

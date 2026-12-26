@@ -50,6 +50,8 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -96,6 +98,9 @@ import moe.ouom.neriplayer.ui.banner.OfflineModeBottomBanner
 import moe.ouom.neriplayer.ui.banner.AppManagedProcessingBannerOwner
 import moe.ouom.neriplayer.ui.banner.AppManagedProcessingBannerPresentation
 import moe.ouom.neriplayer.ui.banner.managedProcessingRevealGesture
+import moe.ouom.neriplayer.ui.navigation.miniplayer.LocalMiniPlayerScrollReveal
+import moe.ouom.neriplayer.ui.navigation.miniplayer.MiniPlayerScrollResetEffect
+import moe.ouom.neriplayer.ui.navigation.miniplayer.rememberMiniPlayerScrollVisibilityState
 import moe.ouom.neriplayer.util.platform.rememberLayoutUiMode
 
 internal data class AppBottomBarPresentation(
@@ -115,7 +120,8 @@ internal data class AppMiniPlayerPresentation(
     val visualCoverUrl: String?,
     val songVisualKey: String?,
     val visualCoverSongKey: String?,
-    val enableBlur: Boolean
+    val enableBlur: Boolean,
+    val autoHideOnScroll: Boolean = false
 ) {
     val hasSong: Boolean get() = song != null
 
@@ -125,8 +131,11 @@ internal data class AppMiniPlayerPresentation(
     fun artist(): String = if (song == null) "" else song.displayArtist()
 }
 
-internal fun shouldShowMiniPlayer(hasSong: Boolean, showNowPlaying: Boolean): Boolean =
-    hasSong && !showNowPlaying
+internal fun shouldShowMiniPlayer(
+    hasSong: Boolean,
+    showNowPlaying: Boolean,
+    scrollCollapsed: Boolean = false
+): Boolean = hasSong && !showNowPlaying && !scrollCollapsed
 
 internal fun shouldSuppressPlaybackNavigation(
     playbackOpen: Boolean,
@@ -171,7 +180,27 @@ internal fun AppNavigationScaffold(
     val yieldsToIme = cleanFloatingChromeYieldsToIme()
     val latestMiniPlayer by rememberUpdatedState(miniPlayer)
     val hasSong by remember { derivedStateOf { latestMiniPlayer().hasSong } }
+    val autoHideOnScroll by remember { derivedStateOf { latestMiniPlayer().autoHideOnScroll } }
     val miniPlayerReservesSpace = hasSong && !yieldsToIme
+    val scrollVisibility = rememberMiniPlayerScrollVisibilityState(
+        enabled = autoHideOnScroll,
+        hasSong = hasSong,
+        showNowPlaying = bottomBar.showNowPlaying
+    )
+    val latestOnMainTabSelected by rememberUpdatedState(onMainTabSelected)
+    val handleMainTabSelected = remember(scrollVisibility) {
+        { route: String ->
+            scrollVisibility.reveal()
+            latestOnMainTabSelected(route)
+        }
+    }
+    MiniPlayerScrollResetEffect(
+        enabled = autoHideOnScroll,
+        hasSong = hasSong,
+        showNowPlaying = bottomBar.showNowPlaying,
+        currentRoute = { bottomBar.currentDestination()?.route },
+        onReveal = scrollVisibility::reveal
+    )
     AppFeedbackHostEffect(snackbarHostState)
     BoxWithConstraints(Modifier.fillMaxSize().carNavigationInsets(uiMode, WindowInsets.safeDrawing)) {
         val useNavigationRail = shouldUseAppNavigationRail(
@@ -189,7 +218,7 @@ internal fun AppNavigationScaffold(
                     ),
                     bottomPadding = reservedMiniPlayerHeight(
                         miniPlayerReservesSpace,
-                        showNowPlaying,
+                        showNowPlaying || scrollVisibility.collapsed,
                         configuration.smallestScreenWidthDp
                     )
                 )
@@ -199,7 +228,7 @@ internal fun AppNavigationScaffold(
                     AppScaffoldBottomBar(
                         bottomBar = bottomBar,
                         yieldsToIme = yieldsToIme,
-                        onMainTabSelected = onMainTabSelected,
+                        onMainTabSelected = handleMainTabSelected,
                         onTabBarBoundsChanged = dragBoundsOwner::updateTabBarBounds
                     )
                 }
@@ -221,35 +250,42 @@ internal fun AppNavigationScaffold(
                 bottomBarInset = innerPadding.calculateBottomPadding().coerceAtLeast(0.dp),
                 reservedMiniPlayerHeight = pageReservedMiniPlayerHeight
             )
-            SnackbarChrome(
-                bottom = layoutInsets.navContentBottomPadding + layoutInsets.screenBottomInset,
+            AppMiniPlayerSnackbarChrome(
+                layoutInsets = layoutInsets,
                 start = appSnackbarStartInset(useNavigationRail, playbackOverlayVisible = false),
-                covered = bottomBar.showNowPlaying
+                covered = bottomBar.showNowPlaying,
+                scrollCollapsed = { scrollVisibility.collapsed }
             )
             // 让拖拽手势按需读取坐标，避免底栏进出场时逐帧重组歌单
             val imeHidesControls by rememberUpdatedState(yieldsToIme)
             val showNowPlaying by rememberUpdatedState(bottomBar.showNowPlaying)
-            val dragBounds = remember(dragBoundsOwner, useNavigationRail) {
+            val dragBounds = remember(dragBoundsOwner, useNavigationRail, scrollVisibility) {
                 derivedStateOf {
-                    val bounds = dragBoundsOwner.visibleBounds(hasSong, showNowPlaying() || imeHidesControls)
+                    val bounds = dragBoundsOwner.visibleBounds(
+                        hasSong = hasSong && !scrollVisibility.collapsed,
+                        showNowPlaying = showNowPlaying() || imeHidesControls
+                    )
                     if (useNavigationRail) bounds.copy(bottomTabBar = null) else bounds
                 }
             }
             CompositionLocalProvider(
                 LocalMiniPlayerHeight provides layoutInsets.screenBottomInset,
-                LocalAppDragBounds provides dragBounds
+                LocalAppDragBounds provides dragBounds,
+                LocalMiniPlayerScrollReveal provides scrollVisibility::reveal
             ) {
                 AppAdaptiveNavigationContent(
                     useNavigationRail = useNavigationRail,
                     showNowPlaying = bottomBar.showNowPlaying,
                     offlineMode = bottomBar.offlineMode,
-                    railContent = { AppNavigationRail(bottomBar, onMainTabSelected) },
+                    railContent = { AppNavigationRail(bottomBar, handleMainTabSelected) },
                     modifier = Modifier.fillMaxSize()
                 ) {
                     AppManagedProcessingLayer(
                         layoutInsets = layoutInsets,
                         miniPlayer = miniPlayer,
                         showNowPlaying = bottomBar.showNowPlaying,
+                        scrollCollapsed = { scrollVisibility.collapsed },
+                        miniPlayerScrollConnection = scrollVisibility.nestedScrollConnection,
                         offlineMode = bottomBar.offlineMode,
                         onExpandNowPlaying = onExpandNowPlaying,
                         onOpenCurrentPlaybackSource = onOpenCurrentPlaybackSource,
@@ -260,6 +296,25 @@ internal fun AppNavigationScaffold(
             }
         }
     }
+}
+
+@Composable
+private fun AppMiniPlayerSnackbarChrome(
+    layoutInsets: BottomBarLayoutInsets,
+    start: Dp,
+    covered: () -> Boolean,
+    scrollCollapsed: () -> Boolean
+) {
+    val bottom = if (scrollCollapsed()) {
+        layoutInsets.navContentBottomPadding + layoutInsets.miniPlayerBottomPadding
+    } else {
+        layoutInsets.navContentBottomPadding + layoutInsets.screenBottomInset
+    }
+    SnackbarChrome(
+        bottom = bottom,
+        start = start,
+        covered = covered
+    )
 }
 
 /**
@@ -400,6 +455,8 @@ private fun AppManagedProcessingLayer(
     layoutInsets: BottomBarLayoutInsets,
     miniPlayer: () -> AppMiniPlayerPresentation,
     showNowPlaying: () -> Boolean,
+    scrollCollapsed: () -> Boolean,
+    miniPlayerScrollConnection: NestedScrollConnection,
     offlineMode: Boolean,
     onExpandNowPlaying: () -> Unit,
     onOpenCurrentPlaybackSource: (() -> Unit)?,
@@ -408,11 +465,11 @@ private fun AppManagedProcessingLayer(
 ) {
     val (owner, presentation) = rememberManagedProcessingBannerSession()
     val backdrops = LocalAdvancedGlassBackdrops.current
-    val contentCaptureModifier = if (backdrops == null) {
+    val contentCaptureModifier = (if (backdrops == null) {
         Modifier
     } else {
         Modifier.captureAdvancedGlassBackdrop(backdrops.content)
-    }
+    }).nestedScroll(miniPlayerScrollConnection)
     val edgePx = with(LocalDensity.current) { MANAGED_LIBRARY_PROCESSING_REVEAL_EDGE.toPx() }
     val thresholdPx = with(LocalDensity.current) { MANAGED_LIBRARY_PROCESSING_DRAG_THRESHOLD.toPx() }
     val barFocus = remember { FloatingBarFocus() }
@@ -437,6 +494,7 @@ private fun AppManagedProcessingLayer(
             AppMiniPlayerOverlay(
                 miniPlayer = miniPlayer,
                 showNowPlaying = showNowPlaying,
+                scrollCollapsed = scrollCollapsed,
                 offlineMode = offlineMode,
                 bottomPadding = layoutInsets.miniPlayerBottomPadding,
                 onExpandNowPlaying = onExpandNowPlaying,
@@ -536,6 +594,7 @@ private fun rememberAdaptiveMiniPlayerActions(
 private fun AppMiniPlayerOverlay(
     miniPlayer: () -> AppMiniPlayerPresentation,
     showNowPlaying: () -> Boolean,
+    scrollCollapsed: () -> Boolean,
     offlineMode: Boolean,
     bottomPadding: Dp,
     onExpandNowPlaying: () -> Unit,
@@ -548,7 +607,7 @@ private fun AppMiniPlayerOverlay(
     val lanControls = moe.ouom.neriplayer.ui.component.playback.lan.rememberLanPlaybackControls()
     val resources = LocalResources.current
     val miniPlayerVisible = floatingPlaybackChromeVisible(
-        requested = shouldShowMiniPlayer(presentation.hasSong, showNowPlaying())
+        requested = shouldShowMiniPlayer(presentation.hasSong, showNowPlaying(), scrollCollapsed())
     )
     val tabletControls = rememberAdaptiveMiniPlayerActions(
         visible = miniPlayerVisible,

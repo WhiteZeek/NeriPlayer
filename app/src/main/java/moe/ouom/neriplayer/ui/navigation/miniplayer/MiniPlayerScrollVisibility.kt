@@ -1,0 +1,205 @@
+package moe.ouom.neriplayer.ui.navigation.miniplayer
+
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Velocity
+import androidx.compose.ui.unit.dp
+import kotlin.math.abs
+
+internal val MINI_PLAYER_SCROLL_COLLAPSE_THRESHOLD = 28.dp
+internal val MINI_PLAYER_SCROLL_EXPAND_THRESHOLD = 16.dp
+internal const val MINI_PLAYER_SCROLL_MIN_DELTA_PX = 0.5f
+
+/** 页面内程序化回顶（如点标题栏空白）时调用，同步恢复因滚动收起的底部播放卡片 */
+internal val LocalMiniPlayerScrollReveal = staticCompositionLocalOf<(() -> Unit)?> { null }
+
+internal data class MiniPlayerScrollStepResult(
+    val collapsed: Boolean,
+    val accumulatedDeltaPx: Float
+)
+
+/**
+ * 从一次 nestedScroll 后置回调中提取有效的纵向滚动量：
+ * - 常规情况只消费页面真实滚动量（`consumed.y`），避免短页或不可滚动页误收起；
+ * - 忽略横向主导手势和极小噪声；
+ * - 卡片已收起时若页面已到顶部或列表变短导致 `consumed.y == 0`，用户主动向下拉仍允许重新弹出。
+ */
+internal fun resolveMiniPlayerScrollDelta(
+    consumedX: Float,
+    consumedY: Float,
+    availableX: Float,
+    availableY: Float,
+    collapsed: Boolean,
+    userInput: Boolean
+): Float {
+    if (abs(consumedY) >= MINI_PLAYER_SCROLL_MIN_DELTA_PX && abs(consumedY) > abs(consumedX)) {
+        return consumedY
+    }
+    if (
+        collapsed &&
+        userInput &&
+        availableY >= MINI_PLAYER_SCROLL_MIN_DELTA_PX &&
+        availableY > abs(availableX)
+    ) {
+        return availableY
+    }
+    return 0f
+}
+
+/**
+ * 非对称滞回状态转移：
+ * - `deltaY < 0` 表示向下浏览列表（手指上滑），累计达到收起阈值后收起；
+ * - `deltaY > 0` 表示向上回看列表（手指下滑），累计达到弹出阈值后弹出；
+ * - 朝已满足状态方向滚动时归零累计量，保证反向切换及时响应。
+ */
+internal fun stepMiniPlayerScrollCollapse(
+    collapsed: Boolean,
+    accumulatedDeltaPx: Float,
+    deltaY: Float,
+    collapseThresholdPx: Float,
+    expandThresholdPx: Float
+): MiniPlayerScrollStepResult {
+    if (abs(deltaY) < MINI_PLAYER_SCROLL_MIN_DELTA_PX) {
+        return MiniPlayerScrollStepResult(collapsed, accumulatedDeltaPx)
+    }
+    val safeCollapseThreshold = collapseThresholdPx.coerceAtLeast(1f)
+    val safeExpandThreshold = expandThresholdPx.coerceAtLeast(1f)
+    return if (!collapsed) {
+        if (deltaY > 0f) {
+            MiniPlayerScrollStepResult(collapsed = false, accumulatedDeltaPx = 0f)
+        } else {
+            val next = accumulatedDeltaPx.coerceAtMost(0f) + deltaY
+            if (next <= -safeCollapseThreshold) {
+                MiniPlayerScrollStepResult(collapsed = true, accumulatedDeltaPx = 0f)
+            } else {
+                MiniPlayerScrollStepResult(collapsed = false, accumulatedDeltaPx = next)
+            }
+        }
+    } else {
+        if (deltaY < 0f) {
+            MiniPlayerScrollStepResult(collapsed = true, accumulatedDeltaPx = 0f)
+        } else {
+            val next = accumulatedDeltaPx.coerceAtLeast(0f) + deltaY
+            if (next >= safeExpandThreshold) {
+                MiniPlayerScrollStepResult(collapsed = false, accumulatedDeltaPx = 0f)
+            } else {
+                MiniPlayerScrollStepResult(collapsed = true, accumulatedDeltaPx = next)
+            }
+        }
+    }
+}
+
+@Stable
+internal class MiniPlayerScrollVisibilityState(
+    private val collapseThresholdPx: () -> Float,
+    private val expandThresholdPx: () -> Float,
+    private val isActive: () -> Boolean
+) {
+    var collapsed by mutableStateOf(false)
+        private set
+
+    private var accumulatedDeltaPx = 0f
+
+    val nestedScrollConnection: NestedScrollConnection = object : NestedScrollConnection {
+        override fun onPostScroll(
+            consumed: Offset,
+            available: Offset,
+            source: NestedScrollSource
+        ): Offset {
+            if (!isActive()) {
+                reveal()
+                return Offset.Zero
+            }
+            val deltaY = resolveMiniPlayerScrollDelta(
+                consumedX = consumed.x,
+                consumedY = consumed.y,
+                availableX = available.x,
+                availableY = available.y,
+                collapsed = collapsed,
+                userInput = source == NestedScrollSource.UserInput
+            )
+            if (deltaY != 0f) {
+                val next = stepMiniPlayerScrollCollapse(
+                    collapsed = collapsed,
+                    accumulatedDeltaPx = accumulatedDeltaPx,
+                    deltaY = deltaY,
+                    collapseThresholdPx = collapseThresholdPx(),
+                    expandThresholdPx = expandThresholdPx()
+                )
+                collapsed = next.collapsed
+                accumulatedDeltaPx = next.accumulatedDeltaPx
+            }
+            return Offset.Zero
+        }
+
+        override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
+            accumulatedDeltaPx = 0f
+            return Velocity.Zero
+        }
+    }
+
+    fun reveal() {
+        accumulatedDeltaPx = 0f
+        if (collapsed) {
+            collapsed = false
+        }
+    }
+}
+
+@Composable
+internal fun rememberMiniPlayerScrollVisibilityState(
+    enabled: Boolean,
+    hasSong: Boolean,
+    showNowPlaying: () -> Boolean
+): MiniPlayerScrollVisibilityState {
+    val density = LocalDensity.current
+    val collapseThresholdPx by rememberUpdatedState(
+        with(density) { MINI_PLAYER_SCROLL_COLLAPSE_THRESHOLD.toPx() }
+    )
+    val expandThresholdPx by rememberUpdatedState(
+        with(density) { MINI_PLAYER_SCROLL_EXPAND_THRESHOLD.toPx() }
+    )
+    val latestEnabled by rememberUpdatedState(enabled)
+    val latestHasSong by rememberUpdatedState(hasSong)
+    val latestShowNowPlaying by rememberUpdatedState(showNowPlaying)
+    return remember {
+        MiniPlayerScrollVisibilityState(
+            collapseThresholdPx = { collapseThresholdPx },
+            expandThresholdPx = { expandThresholdPx },
+            isActive = { latestEnabled && latestHasSong && !latestShowNowPlaying() }
+        )
+    }
+}
+
+/** 独立组合作用域，避免路由或播放页状态变化触发整个导航脚手架重组 */
+@Composable
+internal fun MiniPlayerScrollResetEffect(
+    enabled: Boolean,
+    hasSong: Boolean,
+    showNowPlaying: () -> Boolean,
+    currentRoute: () -> String?,
+    onReveal: () -> Unit
+) {
+    val latestOnReveal by rememberUpdatedState(onReveal)
+    val nowPlayingShown = showNowPlaying()
+    val route = currentRoute()
+    LaunchedEffect(enabled, hasSong, nowPlayingShown) {
+        if (!enabled || !hasSong || nowPlayingShown) {
+            latestOnReveal()
+        }
+    }
+    LaunchedEffect(route) {
+        latestOnReveal()
+    }
+}
