@@ -44,6 +44,7 @@ import moe.ouom.neriplayer.ui.navigation.AppMiniPlayerPresentation
 import moe.ouom.neriplayer.ui.navigation.AppNavigationScaffold
 import moe.ouom.neriplayer.ui.navigation.LocalAppDragBounds
 import moe.ouom.neriplayer.ui.navigation.LocalMiniPlayerHeight
+import moe.ouom.neriplayer.ui.screen.host.rememberHostPredictiveBackTransition
 import moe.ouom.neriplayer.ui.theme.NeriTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -65,6 +66,9 @@ class AppNavigationScaffoldScrollHideMiniPlayerTest {
     private val application = ApplicationProvider.getApplicationContext<Application>()
     private var autoHideOnScroll by mutableStateOf(false)
     private var showNowPlaying by mutableStateOf(false)
+    private var navigationKey by mutableStateOf<Any?>("entry-1")
+    private var sceneBlocked by mutableStateOf(false)
+    private var hostDetailSelected by mutableStateOf(false)
     private var observedMiniPlayerHeight: Dp = 0.dp
     private var observedMiniPlayerBounds: Rect? = null
     private var observedTabBarBounds: Rect? = null
@@ -190,6 +194,41 @@ class AppNavigationScaffoldScrollHideMiniPlayerTest {
         composeRule.onNodeWithTag("appMiniPlayer").assertIsDisplayed()
     }
 
+    @Test
+    fun navigationKeyAndHostTransitionRestoreMiniPlayerWhileBlockedSceneCannotCollapse() {
+        autoHideOnScroll = true
+        navigationKey = "mod_entry_1"
+        sceneBlocked = false
+        hostDetailSelected = false
+        showScrollableScaffold()
+
+        // 1. 同一路由模板下切换 back-stack entry 身份（如 mod_page/{link} 连续跳转）应恢复卡片
+        scrollListDown()
+        composeRule.onNodeWithTag("appMiniPlayer").assertIsNotDisplayed()
+        composeRule.runOnIdle { navigationKey = "mod_entry_2" }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("appMiniPlayer").assertIsDisplayed()
+
+        // 2. 宿主内详情进入与返回（如 LibraryHostScreen.selected 变化）应恢复卡片
+        scrollListDown()
+        composeRule.onNodeWithTag("appMiniPlayer").assertIsNotDisplayed()
+        composeRule.runOnIdle { hostDetailSelected = true }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("appMiniPlayer").assertIsDisplayed()
+
+        scrollListDown()
+        composeRule.onNodeWithTag("appMiniPlayer").assertIsNotDisplayed()
+        composeRule.runOnIdle { hostDetailSelected = false }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("appMiniPlayer").assertIsDisplayed()
+
+        // 3. 处于退场/非活跃屏蔽态的场景产生滚动时，不得再次收起底部播放卡片
+        composeRule.runOnIdle { sceneBlocked = true }
+        composeRule.waitForIdle()
+        scrollListDown()
+        composeRule.onNodeWithTag("appMiniPlayer").assertIsDisplayed()
+    }
+
     private fun scrollListDown() {
         // 避开底部迷你播放器区域，从列表可视中部向上划动（向下浏览内容）
         composeRule.onNodeWithTag("scrollList").performTouchInput {
@@ -225,7 +264,8 @@ class AppNavigationScaffoldScrollHideMiniPlayerTest {
                         showNowPlaying = { showNowPlaying },
                         offlineMode = false,
                         alwaysUseNewTabStyle = false,
-                        backgroundImageUri = null
+                        backgroundImageUri = null,
+                        currentNavigationKey = { navigationKey }
                     ),
                     miniPlayer = {
                         AppMiniPlayerPresentation(
@@ -247,6 +287,13 @@ class AppNavigationScaffoldScrollHideMiniPlayerTest {
                     val bounds = LocalAppDragBounds.current.value
                     val reveal = LocalMiniPlayerScrollReveal.current
                     val listState = rememberLazyListState()
+                    rememberHostPredictiveBackTransition(
+                        targetState = hostDetailSelected,
+                        backEnabled = hostDetailSelected,
+                        backTargetState = false,
+                        onBack = { hostDetailSelected = false },
+                        label = "test_host_switch"
+                    )
                     SideEffect {
                         observedMiniPlayerHeight = miniPlayerHeight
                         observedMiniPlayerBounds = bounds.miniPlayer
@@ -258,6 +305,7 @@ class AppNavigationScaffoldScrollHideMiniPlayerTest {
                         state = listState,
                         modifier = Modifier
                             .fillMaxSize()
+                            .suppressInactiveMiniPlayerScroll(sceneBlocked)
                             .testTag("scrollList"),
                         contentPadding = PaddingValues(bottom = miniPlayerHeight)
                     ) {

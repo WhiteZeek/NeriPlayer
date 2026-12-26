@@ -24,7 +24,8 @@ internal data class AppNavigationVisibility(
     val destination: NavDestination?,
     val currentRoute: String?,
     val routes: Set<String?>,
-    val owners: Set<Any>
+    val owners: Set<Any>,
+    val currentEntryId: String? = null
 )
 
 /** 以 State 返回：切换页面时只有真正读取它的地方重组，而不是整个导航宿主 */
@@ -56,7 +57,7 @@ internal fun resolveAppNavigationVisibility(
     }
     val routes = visibleEntries.mapTo(linkedSetOf()) { it.destination.route }
     routes.add(currentRoute)
-    return AppNavigationVisibility(destination, currentRoute, routes, owners)
+    return AppNavigationVisibility(destination, currentRoute, routes, owners, backEntry?.id)
 }
 
 internal fun appMainTabItems(

@@ -99,6 +99,7 @@ import moe.ouom.neriplayer.ui.banner.AppManagedProcessingBannerOwner
 import moe.ouom.neriplayer.ui.banner.AppManagedProcessingBannerPresentation
 import moe.ouom.neriplayer.ui.banner.managedProcessingRevealGesture
 import moe.ouom.neriplayer.ui.navigation.miniplayer.LocalMiniPlayerScrollReveal
+import moe.ouom.neriplayer.ui.navigation.miniplayer.LocalMiniPlayerScrollSceneSuppressor
 import moe.ouom.neriplayer.ui.navigation.miniplayer.MiniPlayerScrollResetEffect
 import moe.ouom.neriplayer.ui.navigation.miniplayer.miniPlayerScrollRevealEnterTransition
 import moe.ouom.neriplayer.ui.navigation.miniplayer.miniPlayerScrollStowExitTransition
@@ -111,7 +112,8 @@ internal data class AppBottomBarPresentation(
     val showNowPlaying: () -> Boolean,
     val offlineMode: Boolean,
     val alwaysUseNewTabStyle: Boolean,
-    val backgroundImageUri: String?
+    val backgroundImageUri: String?,
+    val currentNavigationKey: () -> Any? = { currentDestination()?.route }
 ) {
     val hasCustomBackground: Boolean get() = backgroundImageUri != null
 }
@@ -200,7 +202,7 @@ internal fun AppNavigationScaffold(
         enabled = autoHideOnScroll,
         hasSong = hasSong,
         showNowPlaying = bottomBar.showNowPlaying,
-        currentRoute = { bottomBar.currentDestination()?.route },
+        navigationKey = bottomBar.currentNavigationKey,
         onReveal = scrollVisibility::reveal
     )
     AppFeedbackHostEffect(snackbarHostState)
@@ -273,7 +275,8 @@ internal fun AppNavigationScaffold(
             CompositionLocalProvider(
                 LocalMiniPlayerHeight provides layoutInsets.screenBottomInset,
                 LocalAppDragBounds provides dragBounds,
-                LocalMiniPlayerScrollReveal provides scrollVisibility::reveal
+                LocalMiniPlayerScrollReveal provides scrollVisibility::reveal,
+                LocalMiniPlayerScrollSceneSuppressor provides scrollVisibility::suppressNextPostScroll
             ) {
                 AppAdaptiveNavigationContent(
                     useNavigationRail = useNavigationRail,

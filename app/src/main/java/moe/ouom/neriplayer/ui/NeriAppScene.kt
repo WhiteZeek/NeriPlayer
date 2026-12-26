@@ -304,7 +304,11 @@ internal fun AppMainNavigationLayer(
             },
             offlineMode = offlineMode,
             alwaysUseNewTabStyle = true,
-            backgroundImageUri = backgroundImageUri
+            backgroundImageUri = backgroundImageUri,
+            currentNavigationKey = {
+                val visibility = navigationVisibility.value
+                visibility.currentEntryId ?: visibility.currentRoute
+            }
         ),
         miniPlayer = {
             visuals.visual.miniPlayerPresentation(

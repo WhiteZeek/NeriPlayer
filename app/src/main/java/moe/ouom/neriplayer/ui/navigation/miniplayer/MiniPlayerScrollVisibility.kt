@@ -20,10 +20,12 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
@@ -84,8 +86,33 @@ internal fun miniPlayerScrollRevealEnterTransition(): EnterTransition =
         )
     )
 
-/** 页面内程序化回顶（如点标题栏空白）时调用，同步恢复因滚动收起的底部播放卡片 */
+/** 页面内程序化回顶（如点标题栏空白）或宿主内切页时调用，同步恢复因滚动收起的底部播放卡片 */
 internal val LocalMiniPlayerScrollReveal = staticCompositionLocalOf<(() -> Unit)?> { null }
+
+/** 供非活跃/退场中的导航场景同步标记屏蔽当次 nestedScroll 回调，避免旧页面惯性滑动再次收起卡片 */
+internal val LocalMiniPlayerScrollSceneSuppressor = staticCompositionLocalOf<(() -> Unit)?> { null }
+
+@Composable
+internal fun Modifier.suppressInactiveMiniPlayerScroll(blocked: Boolean): Modifier {
+    val onSuppress = LocalMiniPlayerScrollSceneSuppressor.current ?: return this
+    val latestBlocked by rememberUpdatedState(blocked)
+    val latestOnSuppress by rememberUpdatedState(onSuppress)
+    val connection = remember {
+        object : NestedScrollConnection {
+            override fun onPostScroll(
+                consumed: Offset,
+                available: Offset,
+                source: NestedScrollSource
+            ): Offset {
+                if (latestBlocked) {
+                    latestOnSuppress()
+                }
+                return Offset.Zero
+            }
+        }
+    }
+    return nestedScroll(connection)
+}
 
 internal data class MiniPlayerScrollStepResult(
     val collapsed: Boolean,
@@ -173,6 +200,8 @@ internal class MiniPlayerScrollVisibilityState(
         private set
 
     private var accumulatedDeltaPx = 0f
+    private var ignoreSideEffectUntilUserInput = false
+    private var suppressNextPostScrollEvent = false
 
     val nestedScrollConnection: NestedScrollConnection = object : NestedScrollConnection {
         override fun onPostScroll(
@@ -180,8 +209,18 @@ internal class MiniPlayerScrollVisibilityState(
             available: Offset,
             source: NestedScrollSource
         ): Offset {
+            if (suppressNextPostScrollEvent) {
+                suppressNextPostScrollEvent = false
+                return Offset.Zero
+            }
             if (!isActive()) {
                 reveal()
+                return Offset.Zero
+            }
+            val userInput = source == NestedScrollSource.UserInput
+            if (userInput) {
+                ignoreSideEffectUntilUserInput = false
+            } else if (ignoreSideEffectUntilUserInput) {
                 return Offset.Zero
             }
             val deltaY = resolveMiniPlayerScrollDelta(
@@ -190,7 +229,7 @@ internal class MiniPlayerScrollVisibilityState(
                 availableX = available.x,
                 availableY = available.y,
                 collapsed = collapsed,
-                userInput = source == NestedScrollSource.UserInput
+                userInput = userInput
             )
             if (deltaY != 0f) {
                 val next = stepMiniPlayerScrollCollapse(
@@ -212,8 +251,13 @@ internal class MiniPlayerScrollVisibilityState(
         }
     }
 
+    fun suppressNextPostScroll() {
+        suppressNextPostScrollEvent = true
+    }
+
     fun reveal() {
         accumulatedDeltaPx = 0f
+        ignoreSideEffectUntilUserInput = true
         if (collapsed) {
             collapsed = false
         }
@@ -251,18 +295,18 @@ internal fun MiniPlayerScrollResetEffect(
     enabled: Boolean,
     hasSong: Boolean,
     showNowPlaying: () -> Boolean,
-    currentRoute: () -> String?,
+    navigationKey: () -> Any?,
     onReveal: () -> Unit
 ) {
     val latestOnReveal by rememberUpdatedState(onReveal)
     val nowPlayingShown = showNowPlaying()
-    val route = currentRoute()
+    val currentNavigationKey = navigationKey()
     LaunchedEffect(enabled, hasSong, nowPlayingShown) {
         if (!enabled || !hasSong || nowPlayingShown) {
             latestOnReveal()
         }
     }
-    LaunchedEffect(route) {
+    LaunchedEffect(currentNavigationKey) {
         latestOnReveal()
     }
 }

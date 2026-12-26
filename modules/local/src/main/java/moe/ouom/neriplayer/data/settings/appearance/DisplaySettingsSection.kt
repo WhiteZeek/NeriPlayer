@@ -46,7 +46,7 @@ abstract class DisplaySettingsSection protected constructor() {
         defaultValue = false,
         titleRes = CoreCommonR.string.settings_mini_player_auto_hide_on_scroll,
         descriptionRes = CoreCommonR.string.settings_mini_player_auto_hide_on_scroll_desc,
-        icon = AutoSettingIcon.Layers
+        icon = AutoSettingIcon.PlaylistPlay
     )
 
     @AutoSetting(order = 25)

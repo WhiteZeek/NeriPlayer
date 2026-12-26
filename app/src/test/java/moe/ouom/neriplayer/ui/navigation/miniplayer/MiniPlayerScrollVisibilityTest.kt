@@ -261,4 +261,68 @@ class MiniPlayerScrollVisibilityTest {
         state.reveal()
         assertFalse(state.collapsed)
     }
+
+    @Test
+    fun revealIgnoresLingeringSideEffectFlingUntilNextUserInput() {
+        val state = MiniPlayerScrollVisibilityState(
+            collapseThresholdPx = { 30f },
+            expandThresholdPx = { 15f },
+            isActive = { true }
+        )
+
+        state.nestedScrollConnection.onPostScroll(
+            consumed = Offset(0f, -40f),
+            available = Offset.Zero,
+            source = NestedScrollSource.UserInput
+        )
+        assertTrue(state.collapsed)
+
+        // 切页或恢复后，旧页面残余的惯性 SideEffect 滚动不得重新把卡片收起
+        state.reveal()
+        assertFalse(state.collapsed)
+        state.nestedScrollConnection.onPostScroll(
+            consumed = Offset(0f, -60f),
+            available = Offset.Zero,
+            source = NestedScrollSource.SideEffect
+        )
+        assertFalse(state.collapsed)
+
+        // 用户在新页面主动触摸滑动后恢复正常响应
+        state.nestedScrollConnection.onPostScroll(
+            consumed = Offset(0f, -15f),
+            available = Offset.Zero,
+            source = NestedScrollSource.UserInput
+        )
+        state.nestedScrollConnection.onPostScroll(
+            consumed = Offset(0f, -20f),
+            available = Offset.Zero,
+            source = NestedScrollSource.SideEffect
+        )
+        assertTrue(state.collapsed)
+    }
+
+    @Test
+    fun suppressNextPostScrollIgnoresOutgoingSceneScrollEvent() {
+        val state = MiniPlayerScrollVisibilityState(
+            collapseThresholdPx = { 30f },
+            expandThresholdPx = { 15f },
+            isActive = { true }
+        )
+
+        state.suppressNextPostScroll()
+        state.nestedScrollConnection.onPostScroll(
+            consumed = Offset(0f, -60f),
+            available = Offset.Zero,
+            source = NestedScrollSource.SideEffect
+        )
+        assertFalse(state.collapsed)
+
+        // 屏蔽仅作用于当次回调，后续活跃场景滚动正常生效
+        state.nestedScrollConnection.onPostScroll(
+            consumed = Offset(0f, -40f),
+            available = Offset.Zero,
+            source = NestedScrollSource.UserInput
+        )
+        assertTrue(state.collapsed)
+    }
 }
