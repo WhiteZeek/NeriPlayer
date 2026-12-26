@@ -100,6 +100,8 @@ import moe.ouom.neriplayer.ui.banner.AppManagedProcessingBannerPresentation
 import moe.ouom.neriplayer.ui.banner.managedProcessingRevealGesture
 import moe.ouom.neriplayer.ui.navigation.miniplayer.LocalMiniPlayerScrollReveal
 import moe.ouom.neriplayer.ui.navigation.miniplayer.MiniPlayerScrollResetEffect
+import moe.ouom.neriplayer.ui.navigation.miniplayer.miniPlayerScrollRevealEnterTransition
+import moe.ouom.neriplayer.ui.navigation.miniplayer.miniPlayerScrollStowExitTransition
 import moe.ouom.neriplayer.ui.navigation.miniplayer.rememberMiniPlayerScrollVisibilityState
 import moe.ouom.neriplayer.util.platform.rememberLayoutUiMode
 
@@ -606,14 +608,39 @@ private fun AppMiniPlayerOverlay(
     val controls = rememberMiniPlayerPlaybackControls()
     val lanControls = moe.ouom.neriplayer.ui.component.playback.lan.rememberLanPlaybackControls()
     val resources = LocalResources.current
+    val nowPlayingShown = showNowPlaying()
+    val collapsedByScroll = scrollCollapsed()
     val miniPlayerVisible = floatingPlaybackChromeVisible(
-        requested = shouldShowMiniPlayer(presentation.hasSong, showNowPlaying(), scrollCollapsed())
+        requested = shouldShowMiniPlayer(presentation.hasSong, nowPlayingShown, collapsedByScroll)
     )
+    var useScrollStowTransition by remember { mutableStateOf(false) }
+    if (collapsedByScroll && !nowPlayingShown) {
+        useScrollStowTransition = true
+    } else if (!miniPlayerVisible) {
+        // 播放页覆盖或软键盘避让时沿用原有过渡，不套用滚动收纳曲线
+        useScrollStowTransition = false
+    }
     val tabletControls = rememberAdaptiveMiniPlayerActions(
         visible = miniPlayerVisible,
         offlineMode = offlineMode,
         onOpenCurrentPlaybackSource = onOpenCurrentPlaybackSource
     )
+    val enterTransition = if (useScrollStowTransition) {
+        miniPlayerScrollRevealEnterTransition()
+    } else {
+        slideInVertically(
+            animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+            initialOffsetY = { it / 2 }
+        ) + fadeIn(animationSpec = tween(durationMillis = 180))
+    }
+    val exitTransition = if (useScrollStowTransition) {
+        miniPlayerScrollStowExitTransition()
+    } else {
+        slideOutVertically(
+            animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+            targetOffsetY = { it / 2 }
+        ) + fadeOut(animationSpec = tween(durationMillis = 120))
+    }
     Box(modifier = Modifier.fillMaxSize()) {
         AnimatedVisibility(
             visible = miniPlayerVisible,
@@ -621,14 +648,8 @@ private fun AppMiniPlayerOverlay(
                 .align(Alignment.BottomStart)
                 .padding(bottom = bottomPadding)
                 .zIndex(MINI_PLAYER_OVERLAY_Z_INDEX),
-            enter = slideInVertically(
-                animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
-                initialOffsetY = { it / 2 }
-            ) + fadeIn(animationSpec = tween(durationMillis = 180)),
-            exit = slideOutVertically(
-                animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
-                targetOffsetY = { it / 2 }
-            ) + fadeOut(animationSpec = tween(durationMillis = 120))
+            enter = enterTransition,
+            exit = exitTransition
         ) {
             NeriMiniPlayer(
                 title = presentation.title(resources),

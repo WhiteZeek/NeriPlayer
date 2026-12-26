@@ -152,6 +152,34 @@ class AppNavigationScaffoldScrollHideMiniPlayerTest {
     }
 
     @Test
+    fun scrollStowAnimatesCardDownwardBeforeDisappearing() {
+        autoHideOnScroll = true
+        showScrollableScaffold()
+        val initialBounds = composeRule.onNodeWithTag("appMiniPlayer").fetchSemanticsNode().boundsInRoot
+
+        composeRule.mainClock.autoAdvance = false
+        try {
+            // 短时长快速上划（80ms），触发后立即推进 80ms 采样收纳动画中段
+            composeRule.onNodeWithTag("scrollList").performTouchInput {
+                swipeUp(startY = centerY, endY = top + 40f, durationMillis = 80L)
+            }
+            composeRule.mainClock.advanceTimeBy(80L)
+            composeRule.waitForIdle()
+            val midBounds = composeRule.onNodeWithTag("appMiniPlayer").fetchSemanticsNode().boundsInRoot
+            assertTrue(
+                "收纳动画中途应向底边折收下移且仍在视口内: initial=$initialBounds, mid=$midBounds",
+                midBounds.top > initialBounds.top + 8f && midBounds.height > 0f
+            )
+
+            composeRule.mainClock.advanceTimeBy(350L)
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("appMiniPlayer").assertIsNotDisplayed()
+        } finally {
+            composeRule.mainClock.autoAdvance = true
+        }
+    }
+
+    @Test
     fun shortNonScrollableListDoesNotCollapseMiniPlayer() {
         autoHideOnScroll = true
         showScrollableScaffold(itemCount = 2)

@@ -1,5 +1,15 @@
 package moe.ouom.neriplayer.ui.navigation.miniplayer
 
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
@@ -9,7 +19,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.platform.LocalDensity
@@ -20,6 +32,57 @@ import kotlin.math.abs
 internal val MINI_PLAYER_SCROLL_COLLAPSE_THRESHOLD = 28.dp
 internal val MINI_PLAYER_SCROLL_EXPAND_THRESHOLD = 16.dp
 internal const val MINI_PLAYER_SCROLL_MIN_DELTA_PX = 0.5f
+internal const val MINI_PLAYER_SCROLL_STOW_DURATION_MS = 280
+internal const val MINI_PLAYER_SCROLL_REVEAL_DURATION_MS = 280
+private const val MINI_PLAYER_SCROLL_STOW_SCALE = 0.90f
+private val MiniPlayerScrollStowPivot = TransformOrigin(0.5f, 1f)
+
+/** 向下滚动收起时的收纳动画：向底边折收裁剪并伴随轻微向内缩放与尾段淡出 */
+internal fun miniPlayerScrollStowExitTransition(): ExitTransition =
+    shrinkVertically(
+        animationSpec = tween(
+            durationMillis = MINI_PLAYER_SCROLL_STOW_DURATION_MS,
+            easing = FastOutSlowInEasing
+        ),
+        shrinkTowards = Alignment.Top,
+        clip = true
+    ) + scaleOut(
+        animationSpec = tween(
+            durationMillis = MINI_PLAYER_SCROLL_STOW_DURATION_MS,
+            easing = FastOutSlowInEasing
+        ),
+        targetScale = MINI_PLAYER_SCROLL_STOW_SCALE,
+        transformOrigin = MiniPlayerScrollStowPivot
+    ) + fadeOut(
+        animationSpec = tween(
+            durationMillis = 180,
+            delayMillis = 90,
+            easing = FastOutSlowInEasing
+        )
+    )
+
+/** 向上滚动或切页恢复时的弹出动画：从底边展开抬升并由收纳态舒展回原尺寸 */
+internal fun miniPlayerScrollRevealEnterTransition(): EnterTransition =
+    expandVertically(
+        animationSpec = tween(
+            durationMillis = MINI_PLAYER_SCROLL_REVEAL_DURATION_MS,
+            easing = FastOutSlowInEasing
+        ),
+        expandFrom = Alignment.Top,
+        clip = true
+    ) + scaleIn(
+        animationSpec = tween(
+            durationMillis = MINI_PLAYER_SCROLL_REVEAL_DURATION_MS,
+            easing = FastOutSlowInEasing
+        ),
+        initialScale = MINI_PLAYER_SCROLL_STOW_SCALE,
+        transformOrigin = MiniPlayerScrollStowPivot
+    ) + fadeIn(
+        animationSpec = tween(
+            durationMillis = 180,
+            easing = FastOutSlowInEasing
+        )
+    )
 
 /** 页面内程序化回顶（如点标题栏空白）时调用，同步恢复因滚动收起的底部播放卡片 */
 internal val LocalMiniPlayerScrollReveal = staticCompositionLocalOf<(() -> Unit)?> { null }
