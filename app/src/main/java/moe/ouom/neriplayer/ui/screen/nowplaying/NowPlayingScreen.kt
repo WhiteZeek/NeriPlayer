@@ -135,7 +135,7 @@ import moe.ouom.neriplayer.ui.component.local.LocalSongSyncConfirmDialog
 import moe.ouom.neriplayer.data.model.lyrics.LyricEntry
 import moe.ouom.neriplayer.ui.component.lyrics.LocalLyricLrcExporter
 import moe.ouom.neriplayer.ui.component.lyrics.SavedStyleLyricShareSheet
-import moe.ouom.neriplayer.ui.component.lyrics.rememberLyricLrcExporter
+import moe.ouom.neriplayer.ui.component.lyrics.rememberSnackbarLyricLrcExporter
 import moe.ouom.neriplayer.ui.component.comment.CommentSheet
 import moe.ouom.neriplayer.ui.component.comment.clampCommentTimestampPosition
 import moe.ouom.neriplayer.ui.component.comment.rememberCommentSource
@@ -1045,9 +1045,7 @@ fun NowPlayingScreen(
         )
     }
 
-    val lyricLrcExporter = rememberLyricLrcExporter { message ->
-        screenScope.launch { snackbarHostState.showNeriSnackbar(message) }
-    }
+    val lyricLrcExporter = rememberSnackbarLyricLrcExporter(snackbarHostState, screenScope)
     lyricShareInitialLine?.let { initialLine ->
         val song = currentSong
         if (song != null) {

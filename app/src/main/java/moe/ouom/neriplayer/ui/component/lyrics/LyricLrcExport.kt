@@ -8,6 +8,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.FileDownload
 import androidx.compose.material3.Icon
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -51,6 +52,7 @@ import moe.ouom.neriplayer.data.model.lyrics.LyricEntry
 import moe.ouom.neriplayer.lyrics.parser.toEnhancedLrcText
 import moe.ouom.neriplayer.ui.component.control.IconButton
 import moe.ouom.neriplayer.ui.feedback.launchOrShowUnavailable
+import moe.ouom.neriplayer.ui.feedback.showNeriSnackbar
 
 private const val StagedLrcDirName = "lyric_lrc_export"
 private const val StagedLrcMaxAgeMs = 24 * 60 * 60 * 1000L
@@ -187,6 +189,14 @@ class LyricLrcExporter internal constructor(
 fun rememberLyricLrcExporter(
     onShowMessage: (String) -> Unit
 ): LyricLrcExporter = rememberLyricLrcExporter(onShowMessage, DefaultLyricLrcExportWriteCoordinator)
+
+@Composable
+internal fun rememberSnackbarLyricLrcExporter(
+    snackbarHostState: SnackbarHostState,
+    scope: CoroutineScope
+): LyricLrcExporter = rememberLyricLrcExporter { message ->
+    scope.launch { snackbarHostState.showNeriSnackbar(message) }
+}
 
 @Composable
 internal fun rememberLyricLrcExporter(
