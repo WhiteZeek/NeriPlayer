@@ -49,4 +49,26 @@ class EnhancedLrcExportTest {
             Locale.setDefault(original)
         }
     }
+
+    @Test
+    fun `empty and blank timed rows export as plain LRC markers without tag text on reload`() {
+        val yrc = """
+            [1000,1500](1000,1500,0)Hello
+            [2500,500](2500,500,0)
+            [5000,1000](5000,1000,0)World
+        """.trimIndent()
+        val parsedYrc = parseNeteaseYrc(yrc)
+        val exported = parsedYrc.toEnhancedLrcText()
+        assertEquals(
+            "[00:01.00]<00:01.00>Hello<00:02.50>\n[00:02.50]\n[00:05.00]<00:05.00>World<00:06.00>",
+            exported
+        )
+        val reloaded = parseNeteaseLrc(exported)
+        assertEquals(listOf("Hello", "World"), reloaded.map { it.text })
+
+        val blankTimed = listOf(
+            LyricEntry(" ", 3000, 3500, listOf(WordTiming(3000, 3500, 1)))
+        )
+        assertEquals("[00:03.00]", blankTimed.toEnhancedLrcText())
+    }
 }

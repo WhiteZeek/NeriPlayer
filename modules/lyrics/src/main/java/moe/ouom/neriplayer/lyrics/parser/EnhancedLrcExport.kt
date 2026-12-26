@@ -7,16 +7,18 @@ fun List<LyricEntry>.toEnhancedLrcText(lyricOffsetMs: Long = 0L): String = joinT
     val line = entry.copy(text = entry.text.replace('\r', ' ').replace('\n', ' '))
     buildString {
         append('[').append(lrcTimestamp(line.startTimeMs, lyricOffsetMs)).append(']')
-        if (line.words.isNullOrEmpty()) {
-            append(line.text)
-        } else {
-            var previousEnd: String? = null
-            line.forEachTimedWord { word, start, end ->
-                val onset = lrcTimestamp(word.startTimeMs, lyricOffsetMs)
-                if (previousEnd != onset) append('<').append(onset).append('>')
-                append(line.text, start, end)
-                previousEnd = lrcTimestamp(word.endTimeMs, lyricOffsetMs)
-                append('<').append(previousEnd).append('>')
+        if (line.text.isNotBlank()) {
+            if (line.words.isNullOrEmpty()) {
+                append(line.text)
+            } else {
+                var previousEnd: String? = null
+                line.forEachTimedWord { word, start, end ->
+                    val onset = lrcTimestamp(word.startTimeMs, lyricOffsetMs)
+                    if (previousEnd != onset) append('<').append(onset).append('>')
+                    append(line.text, start, end)
+                    previousEnd = lrcTimestamp(word.endTimeMs, lyricOffsetMs)
+                    append('<').append(previousEnd).append('>')
+                }
             }
         }
     }

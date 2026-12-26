@@ -26,6 +26,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import java.io.File
 import java.io.IOException
@@ -204,6 +205,7 @@ internal fun rememberLyricLrcExporter(
     writeCoordinator: LyricLrcExportWriteCoordinator
 ): LyricLrcExporter {
     val context = LocalContext.current
+    val currentResources by rememberUpdatedState(LocalResources.current)
     val appContext = remember(context) { context.applicationContext }
     val scope = rememberCoroutineScope()
     val currentShowMessage by rememberUpdatedState(onShowMessage)
@@ -218,7 +220,7 @@ internal fun rememberLyricLrcExporter(
     LaunchedEffect(ownerId, completedResult?.id) {
         val resultId = completedResult?.id ?: return@LaunchedEffect
         val event = writeCoordinator.consumeResult(ownerId, resultId) ?: return@LaunchedEffect
-        (overrideMessageSink.value ?: currentShowMessage)(context.getString(event.messageRes))
+        (overrideMessageSink.value ?: currentShowMessage)(currentResources.getString(event.messageRes))
         if (event.succeeded) event.onSuccess?.invoke()
     }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
@@ -256,7 +258,7 @@ internal fun rememberLyricLrcExporter(
                 }
                 if (!staged) {
                     (overrideMessageSink.value ?: currentShowMessage)(
-                        context.getString(CoreCommonR.string.lyric_export_failed)
+                        currentResources.getString(CoreCommonR.string.lyric_export_failed)
                     )
                     return@launch
                 }
