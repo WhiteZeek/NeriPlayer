@@ -1,0 +1,48 @@
+12-31 10:34:26.529  3251  5151 D WM-SystemJobScheduler: Scheduling work ID b15c2f33-6c95-49d5-a4e6-88742f53483a (moe.ouom.neriplayer.core.download.execution.worker.PostCoreDownloadRecoveryWorker), Job ID 1012
+12-31 10:34:33.501  3251  5150 D WM-SystemJobScheduler: Cancelling work ID b15c2f33-6c95-49d5-a4e6-88742f53483a, Job ID 1012
+12-31 10:34:41.511   667   762 W JobServiceContext: No response to onStopJob for f3eef60 {androidx.work.systemjobscheduler} #u0a216/1012 @androidx.work.systemjobscheduler@moe.ouom.neriplayer.debug/androidx.work.impl.background.systemjob.SystemJobService
+12-31 10:34:41.554   667  5363 I am_anr  : [0,3251,moe.ouom.neriplayer.debug,820526662,No response to onStopJob]
+12-31 10:34:44.036  3251  3454 W HWUI    : dequeueBuffer failed, error = -110; switching to fallback
+12-31 10:35:05.142   667  5363 I ActivityManager: Killing 3251:moe.ouom.neriplayer.debug/u0a216 (adj 0): bg anr
+12-31 10:35:11.487   667  1019 I wm_finish_activity: [0,134776252,10,com.google.android.documentsui/com.android.documentsui.picker.PickActivity,app-request]
+12-31 10:35:12.449   667  2012 I wm_finish_activity: [0,136599608,10,moe.ouom.neriplayer.debug/moe.ouom.neriplayer.activity.MainActivity,proc died without state saved]
+12-31 10:35:24.564   667  5634 I am_anr  : [0,2367,com.google.android.documentsui,820624965,Input dispatching timed out (9bf66d0 com.google.android.documentsui/com.android.documentsui.picker.PickActivity is not responding. Waited 5007ms for FocusEvent(hasFocus=false)).]
+12-31 10:35:44.169   667  5798 I am_anr  : [0,5524,moe.ouom.neriplayer.debug,820526662,Process ProcessRecord{6056404 5524:moe.ouom.neriplayer.debug/u0a216} failed to complete startup]
+12-31 10:36:12.960   667  5798 I am_anr  : [0,5885,moe.ouom.neriplayer.debug,820526662,Process ProcessRecord{99126b4 5885:moe.ouom.neriplayer.debug/u0a216} failed to complete startup]
+
+Android DropBox (PID 3251 onward)
+Timestamp: 2026-12-31 10:34:41.512+0000
+----- Output from /proc/pressure/memory -----
+some avg10=2.68 avg60=11.87 avg300=8.16 total=42262763
+----- Output from /proc/pressure/cpu -----
+some avg10=71.78 avg60=80.51 avg300=64.74 total=383823021
+----- Output from /proc/pressure/io -----
+some avg10=23.78 avg60=26.24 avg300=16.93 total=97144736
+100% TOTAL: 2.6% user + 4.4% kernel + 5.9% iowait + 86% irq + 0.6% softirq
+Subject: No response to onStopJob
+PID: 0
+Timestamp: 2026-12-31 10:35:44.061+0000
+----- Output from /proc/pressure/memory -----
+some avg10=8.47 avg60=17.50 avg300=10.70 total=55082844
+----- Output from /proc/pressure/cpu -----
+some avg10=81.38 avg60=78.97 avg300=66.86 total=431237082
+----- Output from /proc/pressure/io -----
+some avg10=60.62 avg60=48.93 avg300=25.04 total=133669149
+98% TOTAL: 9.4% user + 10% kernel + 2.7% iowait + 74% irq + 0.5% softirq
+Subject: Process ProcessRecord{6056404 5524:moe.ouom.neriplayer.debug/u0a216} failed to complete startup
+PID: 5885
+Timestamp: 2026-12-31 10:36:10.152+0000
+----- Output from /proc/pressure/memory -----
+some avg10=17.88 avg60=15.24 avg300=10.68 total=58135209
+----- Output from /proc/pressure/cpu -----
+some avg10=83.56 avg60=80.81 avg300=68.44 total=454778031
+----- Output from /proc/pressure/io -----
+some avg10=33.46 avg60=41.62 avg300=25.45 total=142213778
+98% TOTAL: 12% user + 12% kernel + 5.9% iowait + 67% irq + 0.6% softirq
+Subject: Process ProcessRecord{99126b4 5885:moe.ouom.neriplayer.debug/u0a216} failed to complete startup
+"main" prio=5 tid=1 Native
+  | sysTid=5885 nice=-10 cgrp=top-app sched=0/0 handle=0x78d72d4f1088
+  | state=D schedstat=( 0 999509929 1027 ) utm=0 stm=0 core=0 HZ=100
+  native: #00 pc 000dc8ea  /apex/com.android.runtime/lib64/bionic/libc.so (pread+10)
+  native: #07 pc 0002180b  /apex/com.android.art/lib64/libdexfile.so (art::DexFileLoader::OpenFromZipEntry const+987)
+sysTid=5885      folio_wait_bit_common
